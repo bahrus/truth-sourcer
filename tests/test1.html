@@ -16,7 +16,7 @@
             static supportedFeatures = {
                 truthSourcer: {
                     fallbackSpawn: TruthSourcer,
-                    callbackForwarding: ['attributeChangedCallback'],
+                    callbackForwarding: ['connectedCallback', 'attributeChangedCallback'],
                     getSharedContext(instance) {
                         return {
                             hostPropagator: instance.propagator
@@ -64,7 +64,7 @@
             static observedAttributes = ['name', 'count', 'disabled'];
         }
 
-        customElements.assignFeatures(TestElement, {
+        await customElements.assignFeatures(TestElement, {
             truthSourcer: { spawn: TruthSourcer }
         });
 

@@ -1,5 +1,5 @@
 // @ts-check
-/** @import {TruthSourcerProps, AllProps, FeatureSpawnContext} from './types/truth-sourcer/types' */
+/** @import {TruthSourcerProps, AllProps, FeatureSpawnContext, CustomData} from './types/truth-sourcer/types' */
 /** @import {FeatureConfig} from './types/assign-gingerly/types' */
 
 /**
@@ -12,19 +12,37 @@
 class TruthSourcer {
 
     /**
-     * Called once by assignFeatures after registration.
-     * Sets `static formAssociated = true` on the host constructor so the
-     * consumer doesn't need to declare it manually.
+     * Called once by assignFeatures after registration (before define).
+     * - customData.observedAttributes: used when the class has none.
+     * - customData.booleanAttributes: any name missing from
+     *   observedAttributes is added, so listing it once is enough.
      * @param {typeof HTMLElement} ctr - The custom element constructor
-     * @param {FeatureConfig} _featureConfig - The feature config (unused)
+     * @param {FeatureConfig} _featureConfig - The feature config
      * @param {string} key
      */
     static async onAssigned(ctr, _featureConfig, key) {
-        const observedAttributes = _featureConfig?.customData?.observedAttributes;
+        const customData = /** @type {Partial<CustomData> | undefined} */ (_featureConfig?.customData);
+        const observedAttributes = customData?.observedAttributes;
         // @ts-ignore
         if(!ctr.observedAttributes && Array.isArray(observedAttributes)){
-            // @ts-ignore 
+            // @ts-ignore
             ctr.observedAttributes = observedAttributes;
+        }
+        const booleanAttributes = customData?.booleanAttributes;
+        if (Array.isArray(booleanAttributes) && booleanAttributes.length > 0) {
+            /** @type {string[]} */
+            const existing = /** @type {any} */ (ctr).observedAttributes || [];
+            const missing = booleanAttributes.filter(n => !existing.includes(n));
+            if (missing.length > 0) {
+                // A new array, defined as an own property: never mutates a
+                // superclass's list, and works when observedAttributes is a getter.
+                Object.defineProperty(ctr, 'observedAttributes', {
+                    value: [...existing, ...missing],
+                    writable: true,
+                    enumerable: false,
+                    configurable: true,
+                });
+            }
         }
     }
 
@@ -44,6 +62,12 @@ class TruthSourcer {
     #syncing = false;
 
     /**
+     * Attributes read by presence, as HTML does (customData.booleanAttributes).
+     * @type {Set<string>}
+     */
+    #booleanAttributes = new Set();
+
+    /**
      * @param {HTMLElement} hostElement
      * @param {FeatureSpawnContext} ctx
      * @param {Partial<TruthSourcerProps>} [initVals]
@@ -51,7 +75,13 @@ class TruthSourcer {
     constructor(hostElement, ctx, initVals) {
         this.#hostRef = new WeakRef(hostElement);
         const ctor = /** @type {any} */ (hostElement.constructor);
-        this.#observedAttributes = ctor.observedAttributes || [];
+        this.#booleanAttributes = new Set(ctx?.injection?.customData?.booleanAttributes ?? []);
+        // Normally onAssigned has already added the boolean names; the union
+        // covers the case where it didn't run (e.g. a subclassed spawn).
+        this.#observedAttributes = [...new Set([
+            ...(ctor.observedAttributes || []),
+            ...this.#booleanAttributes,
+        ])];
 
         // Get hostPropagator from shared context (provided by getSharedContext)
         const propagator = ctx?.shared?.hostPropagator;
@@ -63,6 +93,25 @@ class TruthSourcer {
             if (initVals.hostPropagator) {
                 this.hostPropagator = initVals.hostPropagator;
             }
+        }
+
+        this.#seedAbsentBooleans(hostElement);
+    }
+
+    /**
+     * A listed boolean attribute that isn't in the markup never reaches
+     * attributeChangedCallback, so its property would stay undefined.
+     * Seed it as false, as native elements do. This runs before roundabout's
+     * defaults, so a `valIfNull: false` agrees with it.
+     * @param {HTMLElement} host
+     */
+    #seedAbsentBooleans(host) {
+        for (const name of this.#booleanAttributes) {
+            if (/** @type {any} */ (host)[name] !== undefined) continue;
+            if (host.hasAttribute(name)) continue;
+            this.#syncing = true;
+            /** @type {any} */ (host)[name] = false;
+            this.#syncing = false;
         }
     }
 
@@ -114,7 +163,9 @@ class TruthSourcer {
         if (!host) return;
 
         const currentValue = /** @type {any} */ (host)[name];
-        const coerced = this.#coerce(newValue, currentValue);
+        const coerced = this.#booleanAttributes.has(name)
+            ? newValue !== null // presence, whatever the property holds now
+            : this.#coerce(newValue, currentValue);
 
         if (coerced !== currentValue) {
             this.#syncing = true;
@@ -133,7 +184,9 @@ class TruthSourcer {
         const host = this.#hostRef?.deref();
         if (!host) return;
 
-        const value = /** @type {any} */ (host)[attrName];
+        let value = /** @type {any} */ (host)[attrName];
+        // A listed boolean never gets a string value: el.disabled = 'yes' gives disabled=""
+        if (this.#booleanAttributes.has(attrName)) value = !!value;
         this.#syncing = true;
 
         switch(typeof value){

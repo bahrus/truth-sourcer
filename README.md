@@ -71,7 +71,30 @@ Even though attributes are case insensitive, to inform truthSourcer the name of 
 
 Recommendation is to limit such cases to attributes supported natively by the platform (such as "name").
 
-The property values have to be initialized to non-null values, so that truthSourcer can infer the type that the property should take (string, boolean, number).  This pretty much mirrors how the platform handles source of truth attributes.
+Unless an attribute is listed in `booleanAttributes` (below), the property value has to be initialized to a non-null value, so that truthSourcer can infer the type that the property should take (string, boolean, number).  This pretty much mirrors how the platform handles source of truth attributes.
+
+## Boolean attributes
+
+Elements made with el-maker don't initialize their properties in the class: the values arrive a moment after the element upgrades, but `attributeChangedCallback` runs during the upgrade. So the type can't be inferred, and `<my-element disabled>` would set `disabled` to the string `""`, which is falsy.
+
+To avoid that, list the boolean attributes in `customData`:
+
+```JSON
+"truthSourcer": {
+    "customData": {
+        "booleanAttributes": ["disabled", "required"]
+    }
+}
+```
+
+For each name listed:
+
+1. **Attribute → property:** the property is set to the attribute's presence (`newValue !== null`), whatever it holds at the time. As in HTML, `disabled="false"` gives `true`.
+2. **Property → attribute:** `true` sets `disabled=""` and `false` removes it. A truthy non-boolean (`el.disabled = 'yes'`) is treated as `true`, so the attribute never gets a string value.
+3. **Observed:** a listed name missing from `observedAttributes` is added to it, so listing it once is enough.
+4. **Absent:** if the attribute isn't present and the property is still `undefined` when the feature is created, the property is set to `false`, as on native elements.
+
+Names not listed behave as before.
 
 ## Viewing Demos Locally
 

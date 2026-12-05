@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test - TruthSourcer booleanAttributes</title>
+    <!-- #include virtual="/imports.html" -->
+    <script type=module>
+        import 'assign-gingerly/assignFeatures.js';
+        import {TruthSourcer} from 'truth-sourcer/TruthSourcer.js';
+
+        /**
+         * Like an el-maker element: the properties are NOT initialized,
+         * so truthSourcer can't infer their type from the current value.
+         * @param {typeof HTMLElement} Base
+         * @param {string[]} names
+         */
+        function addProps(Base, names) {
+            for (const name of names) {
+                const key = Symbol(name);
+                Object.defineProperty(Base.prototype, name, {
+                    get() { return this[key]; },
+                    set(nv) {
+                        this[key] = nv;
+                        this.propagator.dispatchEvent(new Event(name));
+                    },
+                    configurable: true,
+                });
+            }
+        }
+
+        const supportedFeatures = {
+            truthSourcer: {
+                fallbackSpawn: TruthSourcer,
+                callbackForwarding: ['connectedCallback', 'attributeChangedCallback'],
+                getSharedContext(instance) {
+                    return { hostPropagator: instance.propagator };
+                }
+            }
+        };
+
+        const injection = {
+            truthSourcer: {
+                spawn: TruthSourcer,
+                customData: { booleanAttributes: ['disabled', 'required'] }
+            }
+        };
+
+        // observedAttributes as a static field; disabled and required are left out
+        class BoolEl extends HTMLElement {
+            propagator = new EventTarget();
+            static supportedFeatures = supportedFeatures;
+            static observedAttributes = ['checked'];
+        }
+        addProps(BoolEl, ['disabled', 'required', 'checked']);
+
+        // observedAttributes as a static getter
+        class BoolGetterEl extends HTMLElement {
+            propagator = new EventTarget();
+            static supportedFeatures = supportedFeatures;
+            static get observedAttributes() { return ['checked']; }
+        }
+        addProps(BoolGetterEl, ['disabled', 'required', 'checked']);
+
+        await customElements.assignFeatures(BoolEl, injection);
+        await customElements.assignFeatures(BoolGetterEl, injection);
+
+        customElements.define('bool-el', BoolEl);
+        customElements.define('bool-getter-el', BoolGetterEl);
+        window.dispatchEvent(new Event('defined'));
+    </script>
+</head>
+<body>
+    <h1>TruthSourcer booleanAttributes Test</h1>
+
+    <!-- In the markup before the elements are defined -->
+    <bool-el id="a1" disabled></bool-el>
+    <bool-el id="a2"></bool-el>
+    <bool-el id="a3" disabled="false"></bool-el>
+    <bool-el id="a4" checked></bool-el>
+    <bool-getter-el id="g1" required></bool-getter-el>
+
+    <script type=module>
+        await customElements.whenDefined('bool-el');
+        await customElements.whenDefined('bool-getter-el');
+
+        let failures = 0;
+        function check(label, actual, expected) {
+            const ok = Object.is(actual, expected);
+            if (!ok) failures++;
+            console.log(`${ok ? 'PASS' : 'FAIL'} ${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+        }
+
+        const $ = id => document.getElementById(id);
+        const [a1, a2, a3, a4, g1] = ['a1', 'a2', 'a3', 'a4', 'g1'].map($);
+
+        check('observedAttributes gains the listed names',
+            JSON.stringify(customElements.get('bool-el').observedAttributes),
+            JSON.stringify(['checked', 'disabled', 'required']));
+        check('observedAttributes getter is replaced with the merged list',
+            JSON.stringify(customElements.get('bool-getter-el').observedAttributes),
+            JSON.stringify(['checked', 'disabled', 'required']));
+
+        check('<bool-el disabled>: disabled', a1.disabled, true);
+        check('<bool-el disabled>: absent required seeded', a1.required, false);
+        check('<bool-el>: disabled seeded', a2.disabled, false);
+        check('<bool-el>: required seeded', a2.required, false);
+        check('<bool-el>: seeding adds no attribute', a2.hasAttribute('disabled'), false);
+        check('disabled="false" is true, as in HTML', a3.disabled, true);
+        check('<bool-getter-el required>: required', g1.required, true);
+
+        a1.removeAttribute('disabled');
+        check('removing the attribute gives false', a1.disabled, false);
+        a1.setAttribute('disabled', '');
+        check('adding it back gives true', a1.disabled, true);
+
+        a2.disabled = true;
+        check('property true adds disabled=""', a2.getAttribute('disabled'), '');
+        a2.disabled = false;
+        check('property false removes it', a2.hasAttribute('disabled'), false);
+        a2.required = 'yes';
+        check('truthy non-boolean gives required=""', a2.getAttribute('required'), '');
+        a2.required = '';
+        check('falsy non-boolean removes it', a2.hasAttribute('required'), false);
+
+        check('unlisted name keeps the old behavior (string "")', a4.checked, '');
+
+        console.log(failures === 0 ? 'All tests passed!' : `${failures} test(s) failed`);
+    </script>
+</body>
+</html>
